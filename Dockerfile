@@ -1,10 +1,8 @@
 ###################################################################################
-## Builder
+## User configuration
 ###################################################################################
-FROM rust:latest AS builder
+FROM rust:latest AS user
 
-RUN rustup target add x86_64-unknown-linux-musl
-RUN apt update && apt install -y musl-tools musl-dev upx
 RUN update-ca-certificates
 
 # Create appuser
@@ -20,29 +18,55 @@ RUN adduser \
   --uid "${UID}" \
   "${USER}"
 
+###################################################################################
+## Builder, amd64
+###################################################################################
+FROM --platform=linux/amd64 rust:latest AS builder-amd64
 
+RUN apt-get update && apt-get install -y musl-tools musl-dev upx
+RUN rustup target add x86_64-unknown-linux-musl
 WORKDIR /workdir
-
 COPY ./ .
-
 RUN cargo build --target x86_64-unknown-linux-musl --release
 RUN upx --best --lzma target/x86_64-unknown-linux-musl/release/nordea-rate-metrics
 
 ###################################################################################
+## Builder, arm64
+###################################################################################
+
+FROM --platform=linux/arm64 rust:latest AS builder-arm64
+
+RUN apt-get update && apt-get install -y musl-tools musl-dev upx
+RUN rustup target add aarch64-unknown-linux-musl
+WORKDIR /workdir
+COPY ./ .
+RUN cargo build --target aarch64-unknown-linux-musl --release
+RUN upx --best --lzma target/aarch64-unknown-linux-musl/release/nordea-rate-metrics
+
+###################################################################################
+## Final amd64 image
+###################################################################################
+FROM --platform=linux/amd64 scratch AS final-amd64
+
+COPY --from=user /etc/passwd /etc/passwd
+COPY --from=user /etc/group /etc/group
+COPY --from=user /etc/ssl/certs /etc/ssl/certs
+COPY --from=builder-amd64 /workdir/target/x86_64-unknown-linux-musl/release/nordea-rate-metrics /nordea-rate-metrics
+
+###################################################################################
+## Final arm64 image
+###################################################################################
+FROM --platform=linux/arm64 scratch AS final-arm64
+
+COPY --from=user /etc/passwd /etc/passwd
+COPY --from=user /etc/group /etc/group
+COPY --from=user /etc/ssl/certs /etc/ssl/certs
+COPY --from=builder-arm64 /workdir/target/aarch64-unknown-linux-musl/release/nordea-rate-metrics /nordea-rate-metrics
+
+###################################################################################
 ## Final image
 ###################################################################################
-FROM scratch
+# The actual final stage — picks the right one based on TARGETARCH
 
-# Import from builder.
-COPY --from=builder /etc/passwd /etc/passwd
-COPY --from=builder /etc/group /etc/group
-COPY --from=builder /etc/ssl/certs /etc/ssl/certs
-
-
-# Copy our build
-COPY --from=builder /workdir/target/x86_64-unknown-linux-musl/release/nordea-rate-metrics /
-
-# Use an unprivileged user.
-USER rust:rust
-
-CMD ["/nordea-rate-metrics"]
+FROM final-${TARGETARCH}
+ENTRYPOINT ["/nordea-rate-metrics"]

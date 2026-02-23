@@ -4,8 +4,6 @@ extern crate rocket;
 #[macro_use]
 extern crate log;
 
-use pretty_env_logger;
-use reqwest;
 use rocket::{http, request, response};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -58,13 +56,16 @@ async fn metrics() -> Result<String, CustomError> {
     html.push("# TYPE nordea_kredit gauge".to_owned());
 
     for bond in bonds.iter() {
-        let fund_name = format!("fund_name=\"{}\"", bond.fund_name);
+        let fund_name = format!(
+            "fund_name=\"{}\"",
+            bond.fund_name.replace(" <sup> 2)</sup>", "")
+        );
         let isin_code = format!("isin_code=\"{}\"", bond.isin_code);
         let loan_period_max = format!("loan_period_max=\"{}\"", bond.loan_period_max);
         let rate = bond.rate.replace("*&nbsp;", "").replace(",", ".");
         let repayment_freedom_max = match bond.repayment_freedom_max.parse::<u8>() {
             Ok(x) => format!("repayment_freedom_max=\"{}\"", x),
-            Err(_) => format!("repayment_freedom_max=\"0\""),
+            Err(_) => "repayment_freedom_max=\"0\"".to_string(),
         };
 
         let metric = format!(
